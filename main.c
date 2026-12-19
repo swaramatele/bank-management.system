@@ -1,123 +1,111 @@
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#include "account.h"
-#include "transaction.h"
-#include "report.h"
+void AccountMenu(void);        
+void initMiniQueues(void);     
+void transactionMenu(void);    
+void generateReport(void);     
 
-#define ACCOUNTS_FILE "accounts.txt"
-#define TXN_FILE "transactions.txt"
+#define ADMIN_PASSWORD "admin123"
 
-void clearBuffer(void)
+void clear_input(void)
 {
     int c;
-    while((c = getchar()) != '\n' && c != EOF) { }
+    while ((c = getchar()) != '\n' && c != EOF) { }
 }
 
-static void getLine(char *input, int size)
+static int get_line(char *buf, size_t size)
 {
-    if(fgets(input, size, stdin) == NULL)
+    size_t len;
+
+    if (fgets(buf, (int)size, stdin) == NULL)
         exit(0);
-    if(strchr(input, '\n') == NULL)
-        clearBuffer();
+
+    len = strlen(buf);
+    if (len > 0 && buf[len - 1] == '\n') {
+        buf[len - 1] = '\0';
+        return 1;
+    }
+
+    clear_input();
+    return 0;
 }
 
-int readInt(const char *prompt)
+int read_line(const char *prompt, char *buf, size_t size)
 {
-    char input[100];
-    int value;
-    char extra;
-
-    while(1)
-    {
-        printf("%s", prompt);
-        getLine(input, sizeof input);
-
-        if(sscanf(input, " %d %c", &value, &extra) == 1)
-            return value;
-
-        printf("Invalid input. Enter a number.\n");
-    }
+    printf("%s", prompt);
+    return get_line(buf, size);
 }
 
-double readAmount(const char *prompt)
+int read_int(const char *prompt, int *out)
 {
     char input[100];
-    double value;
     char extra;
-   while(1)
-    {
-        printf("%s", prompt);
-        getLine(input, sizeof input);
 
-        if(sscanf(input, " %lf %c", &value, &extra) == 1 && isfinite(value))
-            return value;
+    printf("%s", prompt);
+    get_line(input, sizeof input);
+    return sscanf(input, " %d %c", out, &extra) == 1;
+}
 
-        printf("Invalid input. Enter an amount.\n");
-    }
+int read_double(const char *prompt, double *out)
+{
+    char input[100];
+    char extra;
+
+    printf("%s", prompt);
+    get_line(input, sizeof input);
+    return sscanf(input, " %lf %c", out, &extra) == 1 && isfinite(*out);
+}
+
+int read_char(const char *prompt, char *out)
+{
+    char input[100];
+    char extra;
+
+    printf("%s", prompt);
+    get_line(input, sizeof input);
+    return sscanf(input, " %c %c", out, &extra) == 1;
 }
 
 void readLine(const char *prompt, char *buf, int size)
 {
-    int len;
-
     printf("%s", prompt);
-    getLine(buf, size);
-
-    len = (int)strlen(buf);
-    if(len > 0 && buf[len - 1] == '\n')
-        buf[len - 1] = '\0';
+    get_line(buf, (size_t)size);
 }
 
-
-#ifndef TRANSACTION_STANDALONE
-
-static void saveData(void)
+int readInt(const char *prompt)
 {
-    FILE *f;
+    int value;
 
-    f = fopen(ACCOUNTS_FILE, "w");
-    if(f == NULL) { printf("Warning: could not save accounts.\n"); return; }
-    saveAccounts(f);
-    fclose(f);
+    while (!read_int(prompt, &value))
+        printf("Invalid input. Enter a number.\n");
 
-    f = fopen(TXN_FILE, "w");
-    if(f == NULL) { printf("Warning: could not save transactions.\n"); return; }
-    saveTransactions(f);
-    fclose(f);
+    return value;
 }
 
-static void loadData(void)
+double readDouble(const char *prompt)
 {
-    FILE *f;
+    double value;
 
-    f = fopen(ACCOUNTS_FILE, "r");
-    if(f == NULL)
-        return;
+    while (!read_double(prompt, &value))
+        printf("Invalid input. Enter an amount.\n");
 
-    loadAccounts(f);
-    fclose(f);
-
-    f = fopen(TXN_FILE, "r");
-    if(f != NULL)
-    {
-        loadTransactions(f);
-        fclose(f);
-    }
+    return value;
 }
+
+
 
 static int adminLogin(void)
 {
     char pw[32];
     int tries;
 
-    for(tries = 1; tries <= 3; tries++)
-    {
-        readLine("Administrator Password: ", pw, sizeof pw);
+    for (tries = 1; tries <= 3; tries++) {
+        read_line("Administrator Password: ", pw, sizeof pw);
 
-        if(strcmp(pw, ADMIN_PASSWORD) == 0)
-        {
+        if (strcmp(pw, ADMIN_PASSWORD) == 0) {
             printf("Welcome, Administrator.\n");
             return 1;
         }
@@ -128,24 +116,23 @@ static int adminLogin(void)
     return 0;
 }
 
+
+
+
 int main(void)
 {
     int choice;
 
-    initMiniQueues();
-    loadData();            
+    initMiniQueues();                      
 
     printf("===== BANK MANAGEMENT SYSTEM =====\n");
 
-    if(!adminLogin())
-    {
+    if (!adminLogin()) {
         printf("Access denied.\n");
-        freeTransactions();
         return 1;
     }
 
-    do
-    {
+    do {
         printf("\n===== MAIN MENU =====\n");
         printf("1. Account Management\n");
         printf("2. Transactions\n");
@@ -154,22 +141,22 @@ int main(void)
 
         choice = readInt("Enter Choice: ");
 
-        switch(choice)
-        {
-            case 1: accountMenu(); break;
+        switch (choice) {
+            case 1: AccountMenu(); break;
             case 2: transactionMenu(); break;
-            case 3: reportMenu(); break;
+            case 3:
+#ifdef USE_REPORT
+                generateReport();
+#else
+                printf("Report module not built (needs MySQL). See main.c.\n");
+#endif
+                break;
             case 4: break;
             default: printf("Invalid Choice.\n");
         }
 
-        saveData();
-
-    } while(choice != 4);
+    } while (choice != 4);
 
     printf("Thank you for banking with us!\n");
-
-    freeTransactions();
     return 0;
 }
-#endif
