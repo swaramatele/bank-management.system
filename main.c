@@ -6,7 +6,7 @@
 
 #define DB_HOST     "localhost"
 #define DB_USER     "root"
-#define DB_PASSWORD "sakshi2006"
+#define DB_PASSWORD "root"
 #define DB_NAME     "BankManagementSystem"
 #define DB_PORT     3306
 
