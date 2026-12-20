@@ -1,93 +1,29 @@
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#define MAX_MINISTATEMENT 5
-#define MAX_ACCOUNTS 100
-
-struct Account
-{
-    int account_number;
-    char accountholder_name[100];
-    char password[7];
-    char account_type[20];
-    double balance;
-};
-
-struct MiniTransaction
-{
-    int transaction_id;
-    int account_number;
-    char accountholder_name[100];
-    char type[30];
-    double amount;
-    double balance;
-};
-
-struct MiniQueue
-{
-    int front;
-    int rear;
-    int count;
-};
-
-struct Transaction
-{
-    int transaction_id;
-    int account_number;
-    int receiver_account;
-    char accountholder_name[100];
-    char type[30];
-    double amount;
-    double balance_after;
-    struct Transaction *next;
-};
-
-struct Account accounts[MAX_ACCOUNTS];
-struct MiniTransaction mini[MAX_ACCOUNTS][MAX_MINISTATEMENT];
-struct MiniQueue queue[MAX_ACCOUNTS];
-
-int totalAccounts = 0;
-int transaction_id = 1;
-
 struct Transaction *head = NULL;
 
-void initMiniQueues(void)
+struct Account* searchAccount(int accno)
 {
-    int i;
+    struct Account* acc = search(root, accno);
 
-    for(i = 0; i < MAX_ACCOUNTS; i++)
+    if(acc != NULL && acc->status == 'A')
     {
-        queue[i].front = 0;
-        queue[i].rear = -1;
-        queue[i].count = 0;
-    }
-}
-
-int searchAccount(int accno)
-{
-    int i;
-
-    for(i = 0; i < totalAccounts; i++)
-    {
-        if(accounts[i].account_number == accno)
-        {
-            printf("Account found successfully!\n");
-            return i;
-        }
+        printf("Account found successfully!\n");
+        return acc;
     }
 
     printf("Account not found!\n");
-    return -1;
+    return NULL;
 }
 
-int verifyPassword(int index)
+int verifyPassword(struct Account* acc)
 {
     char password[7];
     int i;
 
-    readLine("Enter 6-Digit Password: ", password, sizeof(password));
+    if(!read_line("Enter 6-Digit Password: ", password, sizeof(password)))
+    {
+        return 0;
+    }
 
     if(strlen(password) != 6)
     {
@@ -102,7 +38,7 @@ int verifyPassword(int index)
         }
     }
 
-    if(strcmp(accounts[index].password, password) == 0)
+    if(strcmp(acc->password, password) == 0)
     {
         return 1;
     }
@@ -110,9 +46,9 @@ int verifyPassword(int index)
     return 0;
 }
 
-double minimumBalance(int index)
+double minimumBalance(struct Account* acc)
 {
-    if(strcmp(accounts[index].account_type, "Saving") == 0)
+    if(acc->type == 'S')
     {
         printf("Saving Account detected.\n");
         printf("Minimum balance required is Rs. 500\n");
@@ -126,7 +62,50 @@ double minimumBalance(int index)
     return 3000;
 }
 
-void saveTransaction(int accno, int receiver, char name[], char type[], double amount, double balance)
+int setBalanceDB(int accno, double balance)
+{
+    char sql[128];
+
+    snprintf(sql, sizeof(sql),
+             "UPDATE Account SET balance = %.2f WHERE account_number = %d",
+             balance, accno);
+
+    return dbExec(sql);
+}
+
+
+int logTransactionDB(int accno, int receiver, const char name[],
+                     const char type[], double amount, double balance)
+{
+    char escName[256], receiverText[16], sql[1024];
+
+    dbEscape(name, escName);
+
+    if(receiver == 0)
+    {
+        strcpy(receiverText, "NULL");
+    }
+    else
+    {
+        snprintf(receiverText, sizeof(receiverText), "%d", receiver);
+    }
+
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO Transactions (account_number, receiver_account, "
+             "account_holder_name, type, amount, balance) "
+             "VALUES (%d, %s, '%s', '%s', %.2f, %.2f)",
+             accno, receiverText, escName, type, amount, balance);
+
+    if(!dbExec(sql))
+    {
+        return 0;
+    }
+
+    return (int)mysql_insert_id(conn);
+}
+
+void saveTransaction(int id, int accno, int receiver, const char name[],
+                     const char type[], double amount, double balance)
 {
     struct Transaction *nn;
 
@@ -138,7 +117,7 @@ void saveTransaction(int accno, int receiver, char name[], char type[], double a
         return;
     }
 
-    nn->transaction_id = transaction_id++;
+    nn->transaction_id = id;
 
     nn->account_number = accno;
     nn->receiver_account = receiver;
@@ -155,170 +134,262 @@ void saveTransaction(int accno, int receiver, char name[], char type[], double a
     head = nn;
 }
 
-void addMiniStatement(int index, char type[],
+void addMiniStatement(struct Account* acc, int id, const char type[],
                       double amount, double balance)
 {
-    queue[index].rear =
-        (queue[index].rear + 1) % MAX_MINISTATEMENT;
+    acc->queue.rear =
+        (acc->queue.rear + 1) % MAX_MINISTATEMENT;
 
-    if(queue[index].count == MAX_MINISTATEMENT)
+    if(acc->queue.count == MAX_MINISTATEMENT)
     {
-        queue[index].front =
-            (queue[index].front + 1) % MAX_MINISTATEMENT;
+        acc->queue.front =
+            (acc->queue.front + 1) % MAX_MINISTATEMENT;
     }
     else
     {
-        queue[index].count++;
+        acc->queue.count++;
     }
 
-    mini[index][queue[index].rear].transaction_id = transaction_id - 1;
+    acc->mini[acc->queue.rear].transaction_id = id;
 
-    mini[index][queue[index].rear].account_number =
-        accounts[index].account_number;
+    acc->mini[acc->queue.rear].account_number = acc->acc_no;
 
-    snprintf(mini[index][queue[index].rear].accountholder_name,
-             sizeof(mini[index][queue[index].rear].accountholder_name),
-             "%s", accounts[index].accountholder_name);
+    snprintf(acc->mini[acc->queue.rear].accountholder_name,
+             sizeof(acc->mini[acc->queue.rear].accountholder_name),
+             "%s", acc->holder_name);
 
-    snprintf(mini[index][queue[index].rear].type,
-             sizeof(mini[index][queue[index].rear].type),
+    snprintf(acc->mini[acc->queue.rear].type,
+             sizeof(acc->mini[acc->queue.rear].type),
              "%s", type);
 
-    mini[index][queue[index].rear].amount = amount;
+    acc->mini[acc->queue.rear].amount = amount;
 
-    mini[index][queue[index].rear].balance = balance;
+    acc->mini[acc->queue.rear].balance = balance;
 }
 
-void deposit(int index)
+void load_transactions(void)
 {
-    double amount;
+    MYSQL_RES *res;
+    MYSQL_ROW row;
 
-    amount = readDouble("Enter Deposit Amount: ");
+    if(mysql_query(conn,
+            "SELECT transaction_id, account_number, IFNULL(receiver_account, 0), "
+            "account_holder_name, type, amount, balance "
+            "FROM Transactions ORDER BY transaction_id ASC"))
+    {
+        printf("Could not load transactions: %s\n", mysql_error(conn));
+        return;
+    }
 
-    if(amount <= 0)
+    res = mysql_store_result(conn);
+
+    if(res == NULL)
+    {
+        return;
+    }
+
+    while((row = mysql_fetch_row(res)) != NULL)
+    {
+        int id = atoi(row[0]);
+        int accno = atoi(row[1]);
+        double amount = atof(row[5]);
+        double balance = atof(row[6]);
+        struct Account *acc;
+
+        saveTransaction(id, accno, atoi(row[2]), row[3], row[4], amount, balance);
+
+        acc = search(root, accno);
+
+        if(acc != NULL)
+        {
+            addMiniStatement(acc, id, row[4], amount, balance);
+        }
+    }
+
+    mysql_free_result(res);
+}
+
+void free_transactions(void)
+{
+    struct Transaction *temp;
+
+    while(head != NULL)
+    {
+        temp = head;
+        head = head->next;
+        free(temp);
+    }
+}
+
+void deposit(struct Account* acc)
+{
+    double amount, newBalance;
+    int id;
+
+    if(!read_double("Enter Deposit Amount: ", &amount) || amount <= 0)
     {
         printf("Invalid Amount.\n");
         return;
     }
 
-    accounts[index].balance += amount;
+    newBalance = acc->balance + amount;
+
+    if(!dbExec("START TRANSACTION") ||
+       !setBalanceDB(acc->acc_no, newBalance) ||
+       !(id = logTransactionDB(acc->acc_no, 0, acc->holder_name,
+                               "Deposit", amount, newBalance)) ||
+       !dbExec("COMMIT"))
+    {
+        dbExec("ROLLBACK");
+        printf("Deposit Failed.\n");
+        return;
+    }
+
+    acc->balance = newBalance;
 
     printf("\nDeposit Successful!\n");
-    printf("Updated Balance: %.2lf\n",
-           accounts[index].balance);
+    printf("Updated Balance: %.2lf\n", acc->balance);
 
-    saveTransaction(accounts[index].account_number, 0,
-                    accounts[index].accountholder_name,
-                    "Deposit", amount, accounts[index].balance);
+    saveTransaction(id, acc->acc_no, 0, acc->holder_name,
+                    "Deposit", amount, acc->balance);
 
-    addMiniStatement(index, "Deposit", amount,
-                     accounts[index].balance);
+    addMiniStatement(acc, id, "Deposit", amount, acc->balance);
 }
 
-void withdraw(int index)
+void withdraw(struct Account* acc)
 {
-    double amount;
+    double amount, newBalance;
     double minBalance;
+    int id;
 
-    amount = readDouble("Enter Withdrawal Amount: ");
-
-    if(amount <= 0)
+    if(!read_double("Enter Withdrawal Amount: ", &amount) || amount <= 0)
     {
         printf("Invalid Amount.\n");
         return;
     }
 
-    minBalance = minimumBalance(index);
+    minBalance = minimumBalance(acc);
 
-    if(accounts[index].balance - amount < minBalance)
+    if(acc->balance - amount < minBalance)
     {
         printf("Insufficient Balance or Minimum Balance Required.\n");
         return;
     }
 
-    accounts[index].balance -= amount;
+    newBalance = acc->balance - amount;
+
+    if(!dbExec("START TRANSACTION") ||
+       !setBalanceDB(acc->acc_no, newBalance) ||
+       !(id = logTransactionDB(acc->acc_no, 0, acc->holder_name,
+                               "Withdraw", amount, newBalance)) ||
+       !dbExec("COMMIT"))
+    {
+        dbExec("ROLLBACK");
+        printf("Withdrawal Failed.\n");
+        return;
+    }
+
+    acc->balance = newBalance;
 
     printf("\nWithdrawal Successful!\n");
-    printf("Updated Balance: %.2lf\n", accounts[index].balance);
+    printf("Updated Balance: %.2lf\n", acc->balance);
 
-    saveTransaction(accounts[index].account_number, 0,
-                    accounts[index].accountholder_name,
-                    "Withdraw", amount, accounts[index].balance);
+    saveTransaction(id, acc->acc_no, 0, acc->holder_name,
+                    "Withdraw", amount, acc->balance);
 
-    addMiniStatement(index, "Withdraw", amount,
-                     accounts[index].balance);
+    addMiniStatement(acc, id, "Withdraw", amount, acc->balance);
 }
 
-void transfer(int index)
+void transfer(struct Account* acc)
 {
-    int receiver, receiverIndex;
+    int receiver;
+    struct Account* rec;
     double amount;
     double minBalance;
+    double newSender, newReceiver;
+    int idOut, idIn;
 
-    receiver = readInt("Enter Receiver Account Number: ");
+    if(!read_int("Enter Receiver Account Number: ", &receiver))
+    {
+        printf("Invalid Account Number.\n");
+        return;
+    }
 
-    receiverIndex = searchAccount(receiver);
+    rec = searchAccount(receiver);
 
-    if(receiverIndex == -1)
+    if(rec == NULL)
     {
         printf("Receiver Account Not Found.\n");
         return;
     }
 
-    if(receiverIndex == index)
+    if(rec == acc)
     {
         printf("Cannot Transfer To Same Account.\n");
         return;
     }
 
-    amount = readDouble("Enter Transfer Amount: ");
-
-    if(amount <= 0)
+    if(!read_double("Enter Transfer Amount: ", &amount) || amount <= 0)
     {
         printf("Invalid Amount.\n");
         return;
     }
 
-    minBalance = minimumBalance(index);
+    minBalance = minimumBalance(acc);
 
-    if(accounts[index].balance - amount < minBalance)
+    if(acc->balance - amount < minBalance)
     {
         printf("Insufficient Balance or Minimum Balance Required.\n");
         return;
     }
 
-    accounts[index].balance -= amount;
+    newSender = acc->balance - amount;
+    newReceiver = rec->balance + amount;
 
-    accounts[receiverIndex].balance += amount;
+    if(!dbExec("START TRANSACTION") ||
+       !setBalanceDB(acc->acc_no, newSender) ||
+       !setBalanceDB(rec->acc_no, newReceiver) ||
+       !(idOut = logTransactionDB(acc->acc_no, rec->acc_no, acc->holder_name,
+                                  "Transfer Out", amount, newSender)) ||
+       !(idIn = logTransactionDB(rec->acc_no, acc->acc_no, rec->holder_name,
+                                 "Transfer In", amount, newReceiver)) ||
+       !dbExec("COMMIT"))
+    {
+        dbExec("ROLLBACK");
+        printf("Transfer Failed.\n");
+        return;
+    }
+
+    acc->balance = newSender;
+
+    rec->balance = newReceiver;
 
     printf("\nTransfer Successful!\n");
 
-    printf("Sender Balance: %.2lf\n", accounts[index].balance);
+    printf("Sender Balance: %.2lf\n", acc->balance);
 
-    printf("Receiver Balance: %.2lf\n", accounts[receiverIndex].balance);
+    printf("Receiver Balance: %.2lf\n", rec->balance);
 
-    saveTransaction(accounts[index].account_number, receiver,
-                    accounts[index].accountholder_name,
-                    "Transfer Out", amount, accounts[index].balance);
+    saveTransaction(idOut, acc->acc_no, receiver,
+                    acc->holder_name,
+                    "Transfer Out", amount, acc->balance);
 
-    addMiniStatement(index, "Transfer Out", amount,
-                     accounts[index].balance);
+    addMiniStatement(acc, idOut, "Transfer Out", amount, acc->balance);
 
-    saveTransaction(accounts[receiverIndex].account_number,
-                    accounts[index].account_number,
-                    accounts[receiverIndex].accountholder_name,
+    saveTransaction(idIn, rec->acc_no,
+                    acc->acc_no,
+                    rec->holder_name,
                     "Transfer In", amount,
-                    accounts[receiverIndex].balance);
+                    rec->balance);
 
-    addMiniStatement(receiverIndex, "Transfer In", amount,
-                     accounts[receiverIndex].balance);
+    addMiniStatement(rec, idIn, "Transfer In", amount, rec->balance);
 }
 
-void miniStatement(int index)
+void miniStatement(struct Account* acc)
 {
     int i, pos;
 
-    if(queue[index].count == 0)
+    if(acc->queue.count == 0)
     {
         printf("\nNo Transactions Available.\n");
         return;
@@ -334,17 +405,17 @@ void miniStatement(int index)
            "Amount",
            "Balance");
 
-    pos = queue[index].front;
+    pos = acc->queue.front;
 
-    for(i = 0; i < queue[index].count; i++)
+    for(i = 0; i < acc->queue.count; i++)
     {
         printf("%-12d %-18d %-20s %-20s %-15.2lf %-15.2lf\n",
-               mini[index][pos].transaction_id,
-               mini[index][pos].account_number,
-               mini[index][pos].accountholder_name,
-               mini[index][pos].type,
-               mini[index][pos].amount,
-               mini[index][pos].balance);
+               acc->mini[pos].transaction_id,
+               acc->mini[pos].account_number,
+               acc->mini[pos].accountholder_name,
+               acc->mini[pos].type,
+               acc->mini[pos].amount,
+               acc->mini[pos].balance);
 
         pos = (pos + 1) % MAX_MINISTATEMENT;
     }
@@ -393,18 +464,23 @@ void fullHistory(int accno)
 
 void transactionMenu(void)
 {
-    int accno, index, choice;
+    int accno, choice;
+    struct Account* acc;
 
-    accno = readInt("\nEnter Account Number: ");
+    if(!read_int("\nEnter Account Number: ", &accno))
+    {
+        printf("Invalid Account Number.\n");
+        return;
+    }
 
-    index = searchAccount(accno);
+    acc = searchAccount(accno);
 
-    if(index == -1)
+    if(acc == NULL)
     {
         return;
     }
 
-    if(verifyPassword(index) == 0)
+    if(verifyPassword(acc) == 0)
     {
         printf("Incorrect Password.\n");
         return;
@@ -421,24 +497,27 @@ void transactionMenu(void)
         printf("5. Full Transaction History\n");
         printf("6. Exit\n");
 
-        choice = readInt("Enter Choice: ");
+        if(!read_int("Enter Choice: ", &choice))
+        {
+            choice = -1;
+        }
 
         switch(choice)
         {
             case 1:
-                deposit(index);
+                deposit(acc);
                 break;
 
             case 2:
-                withdraw(index);
+                withdraw(acc);
                 break;
 
             case 3:
-                transfer(index);
+                transfer(acc);
                 break;
 
             case 4:
-                miniStatement(index);
+                miniStatement(acc);
                 break;
 
             case 5:
