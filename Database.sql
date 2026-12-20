@@ -1,9 +1,9 @@
 
 
 
-CREATE DATABASE IF NOT EXISTS BankManagementSystem
+CREATE DATABASE IF NOT EXISTS BankManagementSystem;
 
-USE BankDB;
+USE BankManagementSystem;
 
 
 
