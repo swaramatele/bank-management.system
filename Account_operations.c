@@ -1,26 +1,7 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <ctype.h>
-
 #define SAVINGS_MIN_BALANCE 500.0
 #define CURRENT_MIN_BALANCE 3000.0
-#define DATA_FILE   "accounts.txt"
 #define MIN_AGE     18
 #define MAX_AGE     120
-#define MAX_ACCOUNTS 100
-
-struct Account {
-    int acc_no;
-    char holder_name[50];
-    char phone[15];
-    int age;
-    char gender;
-    char address[100];
-    char type;
-    double balance;
-    struct Account *left, *right;
-};
 
 struct Account* root = NULL;
 int next_acc_no = 1001;
@@ -33,6 +14,11 @@ double min_balance_for(char type)
 const char* type_text(char type)
 {
     return type == 'C' ? "Current" : "Savings";
+}
+
+const char* status_text(char status)
+{
+    return status == 'C' ? "Closed" : "Active";
 }
 
 int same_text(const char* a, const char* b)
@@ -59,6 +45,9 @@ struct Account* create_node(const struct Account* src)
     *n = *src;
     n->left = NULL;
     n->right = NULL;
+    n->queue.front = 0;
+    n->queue.rear = -1;
+    n->queue.count = 0;
     return n;
 }
 
@@ -119,9 +108,9 @@ void inorder(struct Account* node)
 {
     if (node == NULL) return;
     inorder(node->left);
-    printf("%-8d %-18s %-8s %-4d %-3c %-12s %10.2f\n",
+    printf("%-8d %-18s %-8s %-4d %-3c %-12s %10.2f  %s\n",
            node->acc_no, node->holder_name, type_text(node->type), node->age,
-           node->gender, node->phone, node->balance);
+           node->gender, node->phone, node->balance, status_text(node->status));
     inorder(node->right);
 }
 
@@ -141,6 +130,14 @@ int valid_phone(const char* p)
     return 1;
 }
 
+int valid_password(const char* p)
+{
+    if (strlen(p) != 6) return 0;
+    for (int i = 0; i < 6; i++)
+        if (p[i] < '0' || p[i] > '9') return 0;
+    return 1;
+}
+
 const char* gender_text(char g)
 {
     return g == 'M' ? "Male" : g == 'F' ? "Female" : "Other";
@@ -151,52 +148,66 @@ void print_account(const struct Account* a)
     printf("Acc No              : %d\nAccount type        : %s\n"
            "Account Holder Name : %s\nAge                 : %d\n"
            "Gender              : %s\nPhone               : %s\n"
-           "Address             : %s\nBalance             : %.2f\n",
+           "Address             : %s\nBalance             : %.2f\n"
+           "Status              : %s\n",
            a->acc_no, type_text(a->type), a->holder_name, a->age,
-           gender_text(a->gender), a->phone, a->address, a->balance);
+           gender_text(a->gender), a->phone, a->address, a->balance,
+           status_text(a->status));
 }
-
-void save_node(FILE* f, struct Account* node)
-{
-    if (node == NULL) return;
-    fprintf(f, "%d|%s|%s|%d|%c|%s|%.2f|%c\n",
-            node->acc_no, node->holder_name, node->phone, node->age,
-            node->gender, node->address, node->balance, node->type);
-    save_node(f, node->left);
-    save_node(f, node->right);
-}
-
-void save_accounts(void)
-{
-    FILE* f = fopen(DATA_FILE, "w");
-    if (f == NULL) { printf("Could not save accounts.\n"); return; }
-    save_node(f, root);
-    fclose(f);
-}
-
 void load_accounts(void)
 {
-    FILE* f = fopen(DATA_FILE, "r");
-    if (f == NULL) return;
+    MYSQL_RES* res;
+    MYSQL_ROW row;
 
-    char line[400];
-    while (fgets(line, sizeof(line), f)) {
-        struct Account a;
-        char gender = 'O', type = 'S';
-        memset(&a, 0, sizeof(a));
-        int got = sscanf(line, "%d|%49[^|]|%14[^|]|%d|%c|%99[^|]|%lf|%c",
-                         &a.acc_no, a.holder_name, a.phone, &a.age,
-                         &gender, a.address, &a.balance, &type);
-        if (got >= 7) {
-            a.gender = gender;
-            a.type = (got == 8 && type == 'C') ? 'C' : 'S';
-            struct Account* n = create_node(&a);
-            if (n == NULL) break;
-            root = insert(root, n);
-            if (a.acc_no >= next_acc_no) next_acc_no = a.acc_no + 1;
-        }
+    if (mysql_query(conn,
+            "SELECT account_number, account_holder_name, password, phone, age, "
+            "gender, address, account_type, balance, status FROM Account")) {
+        printf("Could not load accounts: %s\n", mysql_error(conn));
+        return;
     }
-    fclose(f);
+
+    res = mysql_store_result(conn);
+    if (res == NULL) return;
+
+    while ((row = mysql_fetch_row(res)) != NULL) {
+        struct Account a;
+        memset(&a, 0, sizeof(a));
+
+        a.acc_no = atoi(row[0]);
+        snprintf(a.holder_name, sizeof(a.holder_name), "%s", row[1]);
+        snprintf(a.password, sizeof(a.password), "%s", row[2]);
+        snprintf(a.phone, sizeof(a.phone), "%s", row[3] ? row[3] : "");
+        a.age = row[4] ? atoi(row[4]) : 0;
+        a.gender = row[5] ? row[5][0] : 'O';
+        snprintf(a.address, sizeof(a.address), "%s", row[6] ? row[6] : "");
+        a.type = (strcmp(row[7], "Current") == 0) ? 'C' : 'S';
+        a.balance = atof(row[8]);
+        a.status = (strcmp(row[9], "Closed") == 0) ? 'C' : 'A';
+
+        struct Account* n = create_node(&a);
+        if (n == NULL) break;
+        root = insert(root, n);
+        if (a.acc_no >= next_acc_no) next_acc_no = a.acc_no + 1;
+    }
+
+    mysql_free_result(res);
+}
+
+int insert_account_db(const struct Account* a)
+{
+    char name[256], address[256], sql[1024];
+
+    dbEscape(a->holder_name, name);
+    dbEscape(a->address, address);
+
+    snprintf(sql, sizeof(sql),
+             "INSERT INTO Account (account_number, account_holder_name, password, "
+             "phone, age, gender, address, account_type, balance, status) "
+             "VALUES (%d, '%s', '%s', '%s', %d, '%c', '%s', '%s', %.2f, 'Active')",
+             a->acc_no, name, a->password, a->phone, a->age, a->gender,
+             address, type_text(a->type), a->balance);
+
+    return dbExec(sql);
 }
 
 void open_account(void)
@@ -248,15 +259,23 @@ void open_account(void)
         return;
     }
 
+    if (!read_line("Set 6-digit password: ", a.password, sizeof(a.password)) ||
+        !valid_password(a.password)) {
+        printf("Password must be exactly 6 digits.\n");
+        return;
+    }
+
+    a.status = 'A';
     a.acc_no = next_acc_no;
 
     struct Account* n = create_node(&a);
     if (n == NULL) { printf("Out of memory.\n"); return; }
 
+    if (!insert_account_db(&a)) { free(n); return; }
+
     root = insert(root, n);
     printf("%s account opened. \n\n Account number: %d\n", type_text(a.type), a.acc_no);
     next_acc_no++;
-    save_accounts();
 }
 
 void search_account(void)
@@ -276,6 +295,7 @@ void check_balance(void)
 
     struct Account* a = search(root, no);
     if (a == NULL) { printf("Account not found.\n"); return; }
+    if (a->status == 'C') { printf("Account is closed.\n"); return; }
 
     double min = min_balance_for(a->type);
     printf("Account type: %s\nBalance: %.2f\nMinimum balance: %.2f\nAvailable to withdraw: %.2f\n",
@@ -286,10 +306,12 @@ void close_account(void)
 {
     int no;
     char confirm;
+    char sql[128];
     if (!read_int("Account number to close: ", &no)) { printf("Invalid input.\n"); return; }
 
     struct Account* a = search(root, no);
     if (a == NULL) { printf("Account not found.\n"); return; }
+    if (a->status == 'C') { printf("Account is already closed.\n"); return; }
 
     printf("Closing %s account %d (%s). Remaining balance %.2f will be paid out.\n",
            type_text(a->type), a->acc_no, a->holder_name, a->balance);
@@ -298,25 +320,27 @@ void close_account(void)
         return;
     }
 
-    root = delete_node(root, no);
+    snprintf(sql, sizeof(sql),
+             "UPDATE Account SET status = 'Closed' WHERE account_number = %d", no);
+    if (!dbExec(sql)) return;
+
+    a->status = 'C';   /* keep the record so transaction history stays valid */
     printf("Account closed.\n");
-    save_accounts();
 }
 
 void show_all(void)
 {
     if (root == NULL) { printf("No accounts.\n"); return; }
-    printf("%-8s %-18s %-8s %-4s %-3s %-12s %10s\n",
-           "AccNo", "Account Holder", "Type", "Age", "G", "Phone", "Balance");
+    printf("%-8s %-18s %-8s %-4s %-3s %-12s %10s  %s\n",
+           "AccNo", "Account Holder", "Type", "Age", "G", "Phone", "Balance", "Status");
     inorder(root);
 }
 
 void AccountMenu(void)
 {
     int c = -1;
-    load_accounts();
 
-    while (c != 0) {
+    while (c != 6) {
         printf("\n===== BANK ACCOUNT SYSTEM =====\n"
                "1. Open account\n"
                "2. Search account\n"
@@ -331,25 +355,20 @@ void AccountMenu(void)
         clear_input();
 
         switch (c) {
-            case 1: open_account();   
+            case 1: open_account();
             break;
-            case 2: search_account(); 
+            case 2: search_account();
             break;
-            case 3: check_balance();  
+            case 3: check_balance();
             break;
-            case 4: close_account();  
+            case 4: close_account();
             break;
-            case 5: show_all();       
+            case 5: show_all();
             break;
-            case 6: 
-            return;
+            case 6:
+            break;
 
             default: printf("Invalid choice.\n");
         }
     }
-
-    save_accounts();
-    free_tree(root);
-    root = NULL;
-    return;
 }
