@@ -1,162 +1,263 @@
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
-void AccountMenu(void);        
-void initMiniQueues(void);     
-void transactionMenu(void);    
-void generateReport(void);     
+#include <ctype.h>
+#include <mysql.h>
 
-#define ADMIN_PASSWORD "admin123"
+#define DB_HOST     "localhost"
+#define DB_USER     "root"
+#define DB_PASSWORD "sakshi2006"
+#define DB_NAME     "BankDB"
+#define DB_PORT     3306
+
+
+#define MAX_MINISTATEMENT 5    
+
+struct MiniTransaction
+{
+    int    transaction_id;
+    int    account_number;
+    char   accountholder_name[100];
+    char   type[20];
+    double amount;
+    double balance;
+};
+
+
+struct MiniQueue
+{
+    int front;
+    int rear;
+    int count;
+};
+
+
+struct Account
+{
+    int    acc_no;
+    char   holder_name[100];
+    char   password[7];         
+    char   phone[16];
+    int    age;
+    char   gender;               
+    char   address[100];
+    char   type;                 
+    char   status;              
+    double balance;
+
+    struct MiniQueue       queue;
+    struct MiniTransaction mini[MAX_MINISTATEMENT];
+
+    struct Account *left;
+    struct Account *right;
+};
+
+
+struct Transaction
+{
+    int    transaction_id;
+    int    account_number;
+    int    receiver_account;     
+    char   accountholder_name[100];
+    char   type[20];
+    double amount;
+    double balance_after;
+    struct Transaction *next;
+};
+
+MYSQL *conn = NULL;
+
+
 
 void clear_input(void)
 {
-    int c;
-    while ((c = getchar()) != '\n' && c != EOF) { }
+    int ch;
+    while ((ch = getchar()) != '\n' && ch != EOF);
+        
 }
 
-static int get_line(char *buf, size_t size)
+
+int read_line(const char *msg, char *buf, size_t size)
 {
     size_t len;
 
+    printf("%s", msg);
+
     if (fgets(buf, (int)size, stdin) == NULL)
-        exit(0);
+    {
+        buf[0] = '\0';
+        return 0;
+    }
 
     len = strlen(buf);
-    if (len > 0 && buf[len - 1] == '\n') {
+
+    if (len > 0 && buf[len - 1] == '\n')
+    {
         buf[len - 1] = '\0';
         return 1;
     }
+    {
+        int next = getchar();
 
-    clear_input();
-    return 0;
-}
-
-int read_line(const char *prompt, char *buf, size_t size)
-{
-    printf("%s", prompt);
-    return get_line(buf, size);
-}
-
-int read_int(const char *prompt, int *out)
-{
-    char input[100];
-    char extra;
-
-    printf("%s", prompt);
-    get_line(input, sizeof input);
-    return sscanf(input, " %d %c", out, &extra) == 1;
-}
-
-int read_double(const char *prompt, double *out)
-{
-    char input[100];
-    char extra;
-
-    printf("%s", prompt);
-    get_line(input, sizeof input);
-    return sscanf(input, " %lf %c", out, &extra) == 1 && isfinite(*out);
-}
-
-int read_char(const char *prompt, char *out)
-{
-    char input[100];
-    char extra;
-
-    printf("%s", prompt);
-    get_line(input, sizeof input);
-    return sscanf(input, " %c %c", out, &extra) == 1;
-}
-
-void readLine(const char *prompt, char *buf, int size)
-{
-    printf("%s", prompt);
-    get_line(buf, (size_t)size);
-}
-
-int readInt(const char *prompt)
-{
-    int value;
-
-    while (!read_int(prompt, &value))
-        printf("Invalid input. Enter a number.\n");
-
-    return value;
-}
-
-double readDouble(const char *prompt)
-{
-    double value;
-
-    while (!read_double(prompt, &value))
-        printf("Invalid input. Enter an amount.\n");
-
-    return value;
-}
-
-
-
-static int adminLogin(void)
-{
-    char pw[32];
-    int tries;
-
-    for (tries = 1; tries <= 3; tries++) {
-        read_line("Administrator Password: ", pw, sizeof pw);
-
-        if (strcmp(pw, ADMIN_PASSWORD) == 0) {
-            printf("Welcome, Administrator.\n");
+        if (next == '\n' || next == EOF)
+        {
             return 1;
         }
 
-        printf("Wrong password (%d/3).\n", tries);
+        clear_input();      /* really too long: discard the rest */
+        return 0;
     }
+}
 
-    return 0;
+int read_int(const char *msg, int *out)
+{
+    char line[64], *end;
+    long v;
+
+    if (!read_line(msg, line, sizeof(line)) || line[0] == '\0')
+        return 0;
+
+    v = strtol(line, &end, 10);
+
+    while (*end == ' ' || *end == '\t')
+        end++;
+
+    if (*end != '\0')
+        return 0;
+
+    *out = (int)v;
+    return 1;
+}
+
+int read_double(const char *msg, double *out)
+{
+    char line[64], *end;
+    double v;
+
+    if (!read_line(msg, line, sizeof(line)) || line[0] == '\0')
+        return 0;
+
+    v = strtod(line, &end);
+
+    while (*end == ' ' || *end == '\t')
+        end++;
+
+    if (*end != '\0')
+        return 0;
+
+    *out = v;
+    return 1;
+}
+
+int read_char(const char *msg, char *out)
+{
+    char line[16];
+
+    if (!read_line(msg, line, sizeof(line)) || line[0] == '\0')
+        return 0;
+
+    *out = line[0];
+    return 1;
 }
 
 
+int dbExec(const char *sql)
+{
+    if (mysql_query(conn, sql))
+    {
+        printf("Database error: %s\n", mysql_error(conn));
+        return 0;
+    }
+    return 1;
+}
 
+
+void dbEscape(const char *src, char *dst)
+{
+    mysql_real_escape_string(conn, dst, src, (unsigned long)strlen(src));
+}
+
+int dbConnect(void)
+{
+    conn = mysql_init(NULL);
+
+    if (conn == NULL)
+    {
+        printf("MySQL initialisation failed.\n");
+        return 0;
+    }
+
+    if (mysql_real_connect(conn, DB_HOST, DB_USER, DB_PASSWORD,
+                           DB_NAME, DB_PORT, NULL, 0) == NULL)
+    {
+        printf("Could not connect to database: %s\n", mysql_error(conn));
+        mysql_close(conn);
+        conn = NULL;
+        return 0;
+    }
+
+    return 1;
+}
+
+
+#include "account.c"
+#include "transaction.c"
+#include "report.c"
 
 int main(void)
 {
-    int choice;
+    int choice = -1;
 
-    initMiniQueues();                      
-
-    printf("===== BANK MANAGEMENT SYSTEM =====\n");
-
-    if (!adminLogin()) {
-        printf("Access denied.\n");
+    if (!dbConnect())
+    {
         return 1;
     }
 
-    do {
-        printf("\n===== MAIN MENU =====\n");
+    
+    load_accounts();
+    load_transactions();
+
+    do
+    {
+        printf("\n========== BANK MANAGEMENT SYSTEM ==========\n");
         printf("1. Account Management\n");
         printf("2. Transactions\n");
         printf("3. Reports\n");
         printf("4. Exit\n");
 
-        choice = readInt("Enter Choice: ");
-
-        switch (choice) {
-            case 1: AccountMenu(); break;
-            case 2: transactionMenu(); break;
-            case 3:
-#ifdef USE_REPORT
-                generateReport();
-#else
-                printf("Report module not built (needs MySQL). See main.c.\n");
-#endif
-                break;
-            case 4: break;
-            default: printf("Invalid Choice.\n");
+        if (!read_int("Enter Choice: ", &choice))
+        {
+            choice = -1;
         }
 
-    } while (choice != 4);
+        switch (choice)
+        {
+            case 1:
+                AccountMenu();
+                break;
 
-    printf("Thank you for banking with us!\n");
+            case 2:
+                transactionMenu();
+                break;
+
+            case 3:
+                generateReport();
+                break;
+
+            case 4:
+                printf("\nThank you for banking with us. Goodbye!\n");
+                break;
+
+            default:
+                printf("Invalid Choice.\n");
+        }
+    }
+    while (choice != 4);
+
+    
+    free_transactions();
+    free_tree(root);
+    mysql_close(conn);
+
     return 0;
 }
