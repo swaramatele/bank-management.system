@@ -245,7 +245,7 @@ int main(void)
                 break;
 
             case 4:
-                printf("\nThank you for banking with us. Goodbye!\n");
+                printf("\nThank you for banking with us!\n");
                 break;
 
             default:
