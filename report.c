@@ -1,4 +1,4 @@
-#define MAX_REPORT 500
+#define MAX_REPORT 100
 
 struct ReportAccount
 {
