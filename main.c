@@ -104,7 +104,7 @@ int read_line(const char *msg, char *buf, size_t size)
             return 1;
         }
 
-        clear_input();      /* really too long: discard the rest */
+        clear_input();      
         return 0;
     }
 }
@@ -200,7 +200,7 @@ int dbConnect(void)
 }
 
 
-#include "Account_apperations.c"
+#include "Account_operations.c"
 #include "transaction.c"
 #include "report.c"
 
