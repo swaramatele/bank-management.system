@@ -421,10 +421,9 @@ The project was collaboratively developed by a team of six members, with respons
 |---|---|---|
 | 1 | Main Program (main.c) | Swara Matele |
 | 2 | Database Design and README | Sakshi Pisal |
-| 3 | Data Structures | Prajakta Mohite |
-| 4 | Account Operations | Khushi Deshmukh |
-| 5 | Transaction Management | Grishma Bhoir |
-| 6 | Report Management | Srushti Pisal |
+| 3 | Account Operations | Khushi Deshmukh |
+| 4 | Transaction Management | Prajakta Mohite & Grishma Bhoir |
+| 5 | Report Management | Srushti Pisal |
 
 Each team member contributed to a specific part of the application, helping integrate programming concepts, data structures and database operations into a single project.
 
